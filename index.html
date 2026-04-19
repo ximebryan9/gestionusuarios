@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Gestión</title>
+</head>
+<body>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<h2>Formulario</h2>
+
+<form id="formulario">
+  <input type="text" id="nombre" placeholder="Nombre"><br><br>
+  <input type="text" id="area" placeholder="Área"><br><br>
+  <input type="text" id="cargo" placeholder="Cargo"><br><br>
+
+  <hr>
+
+  <input type="text" id="pagina" placeholder="Página"><br><br>
+  <input type="text" id="url" placeholder="URL"><br><br>
+  <input type="text" id="usuario" placeholder="Usuario login"><br><br>
+  <input type="text" id="password" placeholder="Password"><br><br>
+
+  <button type="submit">Guardar</button>
+</form>
+
+<h3>Subir Excel</h3>
+<input type="file" id="archivo" accept=".xlsx, .xls">
+<button onclick="subirExcel()">Cargar Excel</button>
+
+<h2>Datos</h2>
+<table border="1">
+  <thead>
+    <tr>
+      <th>Nombre</th>
+      <th>Área</th>
+      <th>Cargo</th>
+      <th>Página</th>
+      <th>Usuario</th>
+      <th>Password</th>
+    </tr>
+  </thead>
+  <tbody id="tabla"></tbody>
+</table>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<script>
+window.onload = () => {
+
+  const { createClient } = window.supabase;
+
+  const supabase = createClient(
+    "https://oiutuikadryndcolvxyb.supabase.co",
+    "sb_publishable_uQ-Mnd47rgpCuJ7-lJkUJA_LJTfrxnz"
+  );
+
+  const form = document.getElementById("formulario");
+
+  // ✅ FORMULARIO (ahora evita duplicados)
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+
+    const nombre = document.getElementById("nombre").value;
+    const area = document.getElementById("area").value;
+    const cargo = document.getElementById("cargo").value;
+    const pagina = document.getElementById("pagina").value;
+    const url = document.getElementById("url").value;
+    const usuario = document.getElementById("usuario").value;
+    const password = document.getElementById("password").value;
+
+    let empleadoId;
+
+    // 🔍 Buscar si existe
+    const { data: existe } = await supabase
+      .from("Empleados")
+      .select("*")
+      .eq("nombre", nombre)
+      .maybeSingle();
+
+    if (existe) {
+      empleadoId = existe.id;
+    } else {
+      const { data: nuevo, error } = await supabase
+        .from("Empleados")
+        .insert([{ nombre, area, cargo }])
+        .select()
+        .single();
+
+      if (error) {
+        alert("Error empleado: " + error.message);
+        return;
+      }
+
+      empleadoId = nuevo.id;
+    }
+
+    // 🔹 Insertar acceso
+    const { error: errorAcceso } = await supabase
+      .from("Accesos")
+      .insert([{
+        empleado_id: empleadoId,
+        pagina,
+        url,
+        usuario,
+        password
+      }]);
+
+    if (errorAcceso) {
+      alert("Error acceso: " + errorAcceso.message);
+      return;
+    }
+
+    alert("Guardado completo ✅");
+    form.reset();
+    cargarDatos();
+  });
+
+  // ✅ CARGAR DATOS
+  async function cargarDatos() {
+    const { data, error } = await supabase
+      .from("Accesos")
+      .select(`
+        pagina,
+        usuario,
+        password,
+        Empleados (
+          nombre,
+          area,
+          cargo
+        )
+      `);
+
+    const tabla = document.getElementById("tabla");
+    tabla.innerHTML = "";
+
+    if (!data) return;
+
+    data.forEach(item => {
+      tabla.innerHTML += `
+        <tr>
+          <td>${item.Empleados?.nombre || ""}</td>
+          <td>${item.Empleados?.area || ""}</td>
+          <td>${item.Empleados?.cargo || ""}</td>
+          <td>${item.pagina}</td>
+          <td>${item.usuario}</td>
+          <td>${item.password}</td>
+        </tr>
+      `;
+    });
+  }
+
+  // ✅ EXCEL (SIN DUPLICADOS 🔥)
+  async function subirExcel() {
+    const archivo = document.getElementById("archivo").files[0];
+
+    if (!archivo) {
+      alert("Selecciona un archivo");
+      return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = async (e) => {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: "array" });
+
+      const hoja = workbook.Sheets[workbook.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(hoja);
+
+      for (let fila of json) {
+
+        let empleadoId;
+
+        // 🔍 Buscar empleado
+        const { data: existe } = await supabase
+          .from("Empleados")
+          .select("*")
+          .eq("nombre", fila.nombre)
+          .maybeSingle();
+
+        if (existe) {
+          empleadoId = existe.id;
+        } else {
+          const { data: nuevo } = await supabase
+            .from("Empleados")
+            .insert([{
+              nombre: fila.nombre,
+              area: fila.area,
+              cargo: fila.cargo
+            }])
+            .select()
+            .single();
+
+          empleadoId = nuevo.id;
+        }
+
+        // 🔹 Insertar acceso
+        await supabase.from("Accesos").insert([{
+          empleado_id: empleadoId,
+          pagina: fila.pagina,
+          url: fila.url,
+          usuario: fila.usuario,
+          password: fila.password
+        }]);
+      }
+
+      alert("Excel cargado correctamente ✅");
+      cargarDatos();
+    };
+
+    reader.readAsArrayBuffer(archivo);
+  }
+
+  window.subirExcel = subirExcel;
+
+  cargarDatos();
+};
+</script>
+
+</body>
+</html>
